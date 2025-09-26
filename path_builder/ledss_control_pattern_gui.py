@@ -24,17 +24,12 @@ class LEDSSControlPatternGUI:
         self.root.title("LEDSS Control Pattern Generator")
         self.root.geometry("1000x700")
         
-        # Bring window to front on macOS
-        self.root.lift()
-        self.root.attributes('-topmost', True)
-        self.root.after_idle(lambda: self.root.attributes('-topmost', False))
-        
         # Initialize variables
         self.tmy_path = tk.StringVar()
         self.output_dir = tk.StringVar()
         self.selected_month = tk.IntVar(value=6)
         self.selected_day = tk.IntVar(value=21)
-        self.use_max_irradiance = tk.BooleanVar(value=False)
+        self.day_mode = tk.StringVar(value="specific")
         self.progress_var = tk.DoubleVar()
         self.status_var = tk.StringVar(value="Ready")
         
@@ -44,6 +39,8 @@ class LEDSSControlPatternGUI:
         self.channel_values = None
         self.interpolators = None
         self.control_pattern = None
+        self.climate_database = None
+        self.selected_station = None
         
         # Plot attributes
         self.fig = None
@@ -83,12 +80,33 @@ class LEDSSControlPatternGUI:
         
         # TMY file selection
         ttk.Label(input_frame, text="TMY Weather File:").grid(row=0, column=0, sticky=tk.W, pady=5)
-        tmy_frame = ttk.Frame(input_frame)
-        tmy_frame.grid(row=0, column=1, columnspan=2, sticky=(tk.W, tk.E), pady=5)
-        tmy_frame.columnconfigure(0, weight=1)
         
-        ttk.Entry(tmy_frame, textvariable=self.tmy_path, state='readonly').grid(row=0, column=0, sticky=(tk.W, tk.E), padx=(0, 5))
-        ttk.Button(tmy_frame, text="Browse", command=self.browse_tmy_file).grid(row=0, column=1)
+        # TMY source selection (radio buttons)
+        tmy_source_frame = ttk.Frame(input_frame)
+        tmy_source_frame.grid(row=0, column=1, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        tmy_source_frame.columnconfigure(2, weight=1)
+        
+        self.tmy_source = tk.StringVar(value="local")
+        ttk.Radiobutton(tmy_source_frame, text="Local File", variable=self.tmy_source, 
+                       value="local", command=self.toggle_tmy_source).grid(row=0, column=0, sticky=tk.W, padx=(0, 10))
+        ttk.Radiobutton(tmy_source_frame, text="Database (Browse)", variable=self.tmy_source, 
+                       value="database", command=self.toggle_tmy_source).grid(row=0, column=1, sticky=tk.W, padx=(0, 10))
+        
+        # Local file selection frame
+        self.local_tmy_frame = ttk.Frame(tmy_source_frame)
+        self.local_tmy_frame.grid(row=1, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=(5, 0))
+        self.local_tmy_frame.columnconfigure(0, weight=1)
+        
+        ttk.Entry(self.local_tmy_frame, textvariable=self.tmy_path, state='readonly').grid(row=0, column=0, sticky=(tk.W, tk.E), padx=(0, 5))
+        ttk.Button(self.local_tmy_frame, text="Browse", command=self.browse_tmy_file).grid(row=0, column=1)
+        
+        # Database selection frame - integrated station browser
+        self.database_tmy_frame = ttk.Frame(tmy_source_frame)
+        self.database_tmy_frame.grid(row=2, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=(5, 0))
+        self.database_tmy_frame.columnconfigure(0, weight=1)
+        
+        # Create the integrated station browser
+        self.create_integrated_station_browser()
         
         # Day selection
         day_frame = ttk.Frame(input_frame)
@@ -97,14 +115,21 @@ class LEDSSControlPatternGUI:
         ttk.Label(day_frame, text="Day Selection:").grid(row=0, column=0, sticky=tk.W)
         
         # Radio buttons for day selection mode
-        ttk.Radiobutton(day_frame, text="Specific Day", variable=self.use_max_irradiance, 
-                       value=False, command=self.toggle_day_selection).grid(row=1, column=0, sticky=tk.W, pady=2)
-        ttk.Radiobutton(day_frame, text="Maximum Irradiance Day", variable=self.use_max_irradiance, 
-                       value=True, command=self.toggle_day_selection).grid(row=2, column=0, sticky=tk.W, pady=2)
+        ttk.Radiobutton(day_frame, text="Specific Day", variable=self.day_mode, 
+                       value="specific", command=self.toggle_day_selection).grid(row=1, column=0, sticky=tk.W, pady=2)
+        ttk.Radiobutton(day_frame, text="Maximum Irradiance Day (Global)", variable=self.day_mode, 
+                       value="max_global", command=self.toggle_day_selection).grid(row=2, column=0, sticky=tk.W, pady=2)
+        ttk.Radiobutton(day_frame, text="Maximum Irradiance Day (±10 days)", variable=self.day_mode, 
+                       value="max_local", command=self.toggle_day_selection).grid(row=3, column=0, sticky=tk.W, pady=2)
         
-        # Specific day controls
+        # Specific day controls (used for both specific day and local max)
         self.day_controls_frame = ttk.Frame(day_frame)
         self.day_controls_frame.grid(row=1, column=1, columnspan=2, sticky=(tk.W, tk.E), padx=(20, 0), pady=2)
+        
+        # Add explanation for local max option
+        self.local_max_label = ttk.Label(day_frame, text="(Searches ±10 days around selected date)", 
+                                        font=('Arial', 8), foreground='gray')
+        self.local_max_label.grid(row=3, column=1, columnspan=2, sticky=tk.W, padx=(20, 0))
         
         ttk.Label(self.day_controls_frame, text="Month:").grid(row=0, column=0, sticky=tk.W, padx=(0, 5))
         month_combo = ttk.Combobox(self.day_controls_frame, textvariable=self.selected_month, 
@@ -187,6 +212,12 @@ class LEDSSControlPatternGUI:
         # Set initial state
         self.update_generate_button_state()
         self.toggle_day_selection()
+        # Initially hide the local max explanation
+        self.local_max_label.grid_remove()
+        # Set initial TMY source state
+        self.toggle_tmy_source()
+        # Load climate database
+        self.load_climate_database()
     
     def create_empty_plot(self):
         """Create an empty matplotlib plot"""
@@ -216,19 +247,341 @@ class LEDSSControlPatternGUI:
             self.output_dir.set(directory)
             self.update_generate_button_state()
     
-    def toggle_day_selection(self):
-        """Toggle between specific day and maximum irradiance day selection"""
-        if self.use_max_irradiance.get():
-            # Disable day controls for max irradiance mode
-            for widget in self.day_controls_frame.winfo_children():
-                widget.configure(state='disabled')
+    def toggle_tmy_source(self):
+        """Toggle between local file and database TMY selection"""
+        source = self.tmy_source.get()
+        
+        if source == "local":
+            # Show local file controls, hide database controls
+            self.local_tmy_frame.grid()
+            self.database_tmy_frame.grid_remove()
         else:
-            # Enable day controls for specific day mode
+            # Show database controls, hide local file controls
+            self.local_tmy_frame.grid_remove()
+            self.database_tmy_frame.grid()
+            
+            # Enable the integrated station browser if database is loaded
+            if self.climate_database is not None:
+                self.enable_station_browser()
+            else:
+                self.disable_station_browser()
+        
+        self.update_generate_button_state()
+    
+    def load_climate_database(self):
+        """Load the climate database from CSV file"""
+        try:
+            db_path = Path(__file__).parent / "climate_one_building.csv"
+            if db_path.exists():
+                self.climate_database = pd.read_csv(db_path)
+                self.status_var.set(f"Loaded {len(self.climate_database)} weather stations from database")
+                
+                # Update the info label if it exists
+                if hasattr(self, 'db_info_label'):
+                    info_text = f"Browse and select from {len(self.climate_database):,} weather stations worldwide"
+                    self.db_info_label.configure(text=info_text)
+                
+                # Enable station browser if database source is selected
+                if self.tmy_source.get() == "database":
+                    self.enable_station_browser()
+                    
+            else:
+                self.status_var.set("Climate database not found - station browser unavailable")
+                self.climate_database = None
+                if hasattr(self, 'db_info_label'):
+                    self.db_info_label.configure(text="Climate database not found")
+        except Exception as e:
+            self.status_var.set(f"Error loading climate database: {str(e)}")
+            self.climate_database = None
+            if hasattr(self, 'db_info_label'):
+                self.db_info_label.configure(text="Error loading database")
+    
+    def enable_station_browser(self):
+        """Enable the integrated station browser"""
+        if not hasattr(self, 'station_search_entry'):
+            return
+            
+        # Enable search controls
+        self.station_search_entry.configure(state='normal')
+        self.clear_search_button.configure(state='normal')
+        self.stations_listbox.configure(state='normal')
+        self.select_station_button.configure(state='normal')
+        
+        # Enable example buttons
+        for btn in self.example_buttons:
+            btn.configure(state='normal')
+        
+        # Initialize with sample data
+        self.station_list_data = self.climate_database.copy()
+        self.current_filtered_data = self.climate_database.iloc[::20].copy()  # Show every 20th initially
+        self.populate_station_list(self.current_filtered_data)
+    
+    def disable_station_browser(self):
+        """Disable the integrated station browser"""
+        if not hasattr(self, 'station_search_entry'):
+            return
+            
+        # Disable search controls
+        self.station_search_entry.configure(state='disabled')
+        self.clear_search_button.configure(state='disabled')
+        self.stations_listbox.configure(state='disabled')
+        self.select_station_button.configure(state='disabled')
+        
+        # Disable example buttons
+        for btn in self.example_buttons:
+            btn.configure(state='disabled')
+        
+        # Clear the list
+        self.stations_listbox.delete(0, tk.END)
+        self.results_label.configure(text="Database not available")
+    
+    def create_integrated_station_browser(self):
+        """Create the integrated weather station browser within the main window"""
+        # Header info
+        info_text = f"Browse and select from {len(self.climate_database):,} weather stations worldwide" if self.climate_database is not None else "Loading weather station database..."
+        self.db_info_label = ttk.Label(self.database_tmy_frame, text=info_text, font=('Arial', 9, 'bold'))
+        self.db_info_label.grid(row=0, column=0, columnspan=3, sticky=tk.W, pady=(0, 5))
+        
+        # Search interface
+        search_frame = ttk.Frame(self.database_tmy_frame)
+        search_frame.grid(row=1, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=(0, 5))
+        search_frame.columnconfigure(0, weight=1)
+        
+        self.station_search_var = tk.StringVar()
+        self.station_search_entry = ttk.Entry(search_frame, textvariable=self.station_search_var, 
+                                            font=('Arial', 9), state='disabled')
+        self.station_search_entry.grid(row=0, column=0, sticky=(tk.W, tk.E), padx=(0, 5))
+        self.station_search_entry.bind('<KeyRelease>', self.filter_stations)
+        self.station_search_entry.bind('<Return>', self.filter_stations)
+        
+        self.clear_search_button = ttk.Button(search_frame, text="Clear", 
+                                            command=self.clear_search, state='disabled')
+        self.clear_search_button.grid(row=0, column=1)
+        
+        # Search examples
+        examples_frame = ttk.Frame(self.database_tmy_frame)
+        examples_frame.grid(row=2, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=(0, 5))
+        
+        ttk.Label(examples_frame, text="Examples: ", font=('Arial', 8)).grid(row=0, column=0, sticky=tk.W)
+        
+        example_buttons = [
+            ("Zurich", "zurich"),
+            ("New York", "new york"), 
+            ("Tokyo", "tokyo"),
+            ("London", "london"),
+            ("Sydney", "sydney")
+        ]
+        
+        self.example_buttons = []
+        for i, (display_name, search_term) in enumerate(example_buttons):
+            btn = ttk.Button(examples_frame, text=display_name, state='disabled',
+                           command=lambda term=search_term: self.set_search_term(term))
+            btn.grid(row=0, column=i+1, padx=(2, 0), sticky=tk.W)
+            self.example_buttons.append(btn)
+        
+        # Station list with results counter
+        self.results_label = ttk.Label(self.database_tmy_frame, text="", font=('Arial', 8), foreground='gray')
+        self.results_label.grid(row=3, column=0, columnspan=3, sticky=tk.W, pady=(0, 2))
+        
+        # Create listbox with scrollbar (compact size for integration)
+        listbox_frame = ttk.Frame(self.database_tmy_frame)
+        listbox_frame.grid(row=4, column=0, columnspan=3, sticky=(tk.W, tk.E, tk.N, tk.S), pady=(0, 5))
+        listbox_frame.columnconfigure(0, weight=1)
+        
+        self.stations_listbox = tk.Listbox(listbox_frame, font=('Arial', 8), height=8, state='disabled')
+        scrollbar = ttk.Scrollbar(listbox_frame, orient="vertical", command=self.stations_listbox.yview)
+        self.stations_listbox.configure(yscrollcommand=scrollbar.set)
+        
+        self.stations_listbox.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        scrollbar.grid(row=0, column=1, sticky=(tk.N, tk.S))
+        
+        # Double-click to select
+        self.stations_listbox.bind('<Double-Button-1>', lambda e: self.select_station_from_integrated_list())
+        
+        # Selection buttons and info
+        button_frame = ttk.Frame(self.database_tmy_frame)
+        button_frame.grid(row=5, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=(0, 5))
+        
+        self.select_station_button = ttk.Button(button_frame, text="Select Station", 
+                                              command=self.select_station_from_integrated_list, state='disabled')
+        self.select_station_button.grid(row=0, column=0, sticky=tk.W)
+        
+        # Selected station info
+        self.selected_station_label = ttk.Label(self.database_tmy_frame, text="No station selected", 
+                                              foreground='gray', font=('Arial', 9))
+        self.selected_station_label.grid(row=6, column=0, columnspan=3, sticky=tk.W)
+    
+    def select_station_from_integrated_list(self):
+        """Select a station from the integrated list"""
+        selection = self.stations_listbox.curselection()
+        
+        if not selection:
+            messagebox.showwarning("No Selection", "Please select a weather station from the list.")
+            return
+        
+        try:
+            # Get the selected station data from current filtered data
+            station_data = self.current_filtered_data.iloc[selection[0]]
+            
+            # Create station info dict
+            station_info = {
+                'City/Station': station_data['City/Station'],
+                'Country': station_data['Country'],
+                'Latitude (N+/S-)': station_data['Latitude (N+/S-)'],
+                'Longitude (E+/W-)': station_data['Longitude (E+/W-)'],
+                'URL': station_data['URL']
+            }
+            
+            # Update selection info
+            station_name = f"{station_info['City/Station']}, {station_info['Country']}"
+            self.selected_station_label.configure(text=f"Selected: {station_name}", foreground='black')
+            
+            # Store the selection
+            self.selected_station = station_info
+            
+            # Download and load the TMY file
+            self.download_and_load_tmy(station_info)
+            
+        except Exception as e:
+            messagebox.showerror("Selection Error", f"Failed to select station:\n{str(e)}")
+            self.selected_station_label.configure(text=f"Selection error: {e}", foreground='red')
+    
+    def populate_station_list(self, filtered_data=None):
+        """Populate the station list with data"""
+        self.stations_listbox.delete(0, tk.END)
+        
+        data = filtered_data if filtered_data is not None else self.current_filtered_data
+        
+        # Update results counter
+        total_count = len(self.station_list_data) if hasattr(self, 'station_list_data') else 0
+        shown_count = len(data)
+        
+        if hasattr(self, 'station_search_var') and self.station_search_var.get():
+            self.results_label.configure(text=f"Showing {shown_count:,} results (searched {total_count:,} stations)")
+        else:
+            self.results_label.configure(text=f"Showing {shown_count:,} of {total_count:,} stations (sampled for performance)")
+        
+        for idx, station in data.iterrows():
+            try:
+                # Format: "City, Country (State) - Lat, Lon"
+                state_part = f" ({station['State']})" if pd.notna(station.get('State')) and station.get('State') != '' else ""
+                display_text = f"{station['City/Station']}, {station['Country']}{state_part} - {station['Latitude (N+/S-)']:.2f}°, {station['Longitude (E+/W-)']:.2f}°"
+                self.stations_listbox.insert(tk.END, display_text)
+            except (ValueError, TypeError):
+                continue
+    
+    def filter_stations(self, event=None):
+        """Filter stations based on search input"""
+        if not hasattr(self, 'station_list_data') or self.station_list_data is None:
+            return
+            
+        search_term = self.station_search_var.get().lower().strip()
+        
+        if not search_term:
+            # Reset to sampled view for performance
+            self.current_filtered_data = self.station_list_data.iloc[::20].copy()
+            self.populate_station_list()
+            return
+        
+        # Filter stations (search all data for comprehensive results)
+        filtered = self.station_list_data[
+            self.station_list_data['City/Station'].str.lower().str.contains(search_term, na=False) |
+            self.station_list_data['Country'].str.lower().str.contains(search_term, na=False) |
+            self.station_list_data['State'].str.lower().str.contains(search_term, na=False)
+        ]
+        
+        # Limit results for performance (top 1000 matches)
+        if len(filtered) > 1000:
+            filtered = filtered.head(1000)
+        
+        self.current_filtered_data = filtered
+        self.populate_station_list(filtered)
+    
+    def clear_search(self):
+        """Clear the search field and reset the list"""
+        self.station_search_var.set("")
+        self.filter_stations()
+    
+    def set_search_term(self, term):
+        """Set a search term and filter"""
+        self.station_search_var.set(term)
+        self.filter_stations()
+    
+    def on_station_selected(self, station_info):
+        """Callback when a station is selected (legacy method for compatibility)"""
+        self.selected_station = station_info
+        station_name = f"{station_info['City/Station']}, {station_info['Country']}"
+        self.selected_station_label.configure(text=f"Selected: {station_name}", foreground='black')
+        
+        # Download and load the TMY file
+        self.download_and_load_tmy(station_info)
+        self.update_generate_button_state()
+    
+    def download_and_load_tmy(self, station_info):
+        """Download and load TMY file from the selected station"""
+        try:
+            import urllib.request
+            import tempfile
+            import zipfile
+            
+            self.status_var.set("Downloading TMY file...")
+            
+            # Create temporary file for download
+            with tempfile.NamedTemporaryFile(suffix='.zip', delete=False) as temp_file:
+                temp_zip_path = temp_file.name
+            
+            # Download the zip file
+            urllib.request.urlretrieve(station_info['URL'], temp_zip_path)
+            
+            # Extract EPW file from zip
+            with tempfile.TemporaryDirectory() as temp_dir:
+                with zipfile.ZipFile(temp_zip_path, 'r') as zip_ref:
+                    zip_ref.extractall(temp_dir)
+                
+                # Find the EPW file
+                epw_files = list(Path(temp_dir).glob("*.epw"))
+                if not epw_files:
+                    raise ValueError("No EPW file found in downloaded archive")
+                
+                epw_path = epw_files[0]
+                
+                # Load the TMY data
+                self.tmy_data, self.location = pvlib.iotools.read_epw(str(epw_path))
+                
+                # Update the tmy_path for display purposes
+                self.tmy_path.set(f"Database: {station_info['City/Station']}, {station_info['Country']}")
+                
+                self.status_var.set(f"Loaded TMY file: {station_info['City/Station']}, {station_info['Country']}")
+            
+            # Clean up temporary zip file
+            Path(temp_zip_path).unlink()
+            
+        except Exception as e:
+            messagebox.showerror("Download Error", f"Failed to download TMY file:\n{str(e)}")
+            self.status_var.set("Error downloading TMY file")
+    
+    def toggle_day_selection(self):
+        """Toggle between different day selection modes"""
+        mode = self.day_mode.get()
+        
+        if mode == "specific" or mode == "max_local":
+            # Enable day controls for specific day and local max modes
             for widget in self.day_controls_frame.winfo_children():
                 if isinstance(widget, ttk.Combobox):
                     widget.configure(state='readonly')
                 else:
                     widget.configure(state='normal')
+            
+            # Show/hide the explanation label
+            if mode == "max_local":
+                self.local_max_label.grid()
+            else:
+                self.local_max_label.grid_remove()
+        else:
+            # Disable day controls for global max irradiance mode
+            for widget in self.day_controls_frame.winfo_children():
+                widget.configure(state='disabled')
+            self.local_max_label.grid_remove()
     
     def update_day_range(self, event=None):  # event parameter needed for callback
         """Update day range based on selected month"""
@@ -254,14 +607,20 @@ class LEDSSControlPatternGUI:
             self.location = None
     
     def load_calibration_data(self):
-        """Load LEDSS calibration data from local experiment log file"""
+        """Load LEDSS calibration data from experiment log"""
         try:
-            # Load local experiment log file
-            local_log_file = Path(__file__).parent / "bipv_heat_experiment_log_20250925.csv"
+            # Add scripts directory to path
+            script_dir = Path(__file__).parent / "scripts"
+            if str(script_dir) not in sys.path:
+                sys.path.insert(0, str(script_dir))
             
-            if local_log_file.exists():
-                # Load experiment log from local file
-                exp_log = pd.read_csv(local_log_file, skiprows=17, header=None)[[0,1]].rename(columns={0: 'Key', 1: 'Value'})
+            # Try to import and load experiment log
+            try:
+                from collect_data import collect_experiment_log
+                
+                # Load experiment log
+                exp_log_fp = collect_experiment_log()
+                exp_log = pd.read_csv(exp_log_fp, skiprows=17, header=None)[[0,1]].rename(columns={0: 'Key', 1: 'Value'})
                 
                 # Process experiment log into dictionary
                 exp_log_dict = {}
@@ -293,12 +652,12 @@ class LEDSSControlPatternGUI:
                 # Create interpolators
                 self.create_interpolators()
                 
-                self.status_var.set(f"Loaded {len(self.channel_values)} calibration points from local file")
+                self.status_var.set(f"Loaded {len(self.channel_values)} calibration points")
                 
-            else:
-                # Local file not found, use dummy data
+            except ImportError:
+                # Fallback: create dummy calibration data for testing
                 self.create_dummy_calibration_data()
-                self.status_var.set(f"Using dummy calibration data (local file not found: {local_log_file})")
+                self.status_var.set("Using dummy calibration data (collect_data module not available)")
                 
         except Exception:
             # Create dummy data if all else fails
@@ -358,8 +717,14 @@ class LEDSSControlPatternGUI:
     
     def update_generate_button_state(self):
         """Update the state of the generate button based on inputs"""
-        if (self.tmy_path.get() and self.output_dir.get() and 
-            self.tmy_data is not None and self.channel_values is not None):
+        # Check TMY data availability based on source
+        tmy_ready = False
+        if self.tmy_source.get() == "local":
+            tmy_ready = self.tmy_path.get() and self.tmy_data is not None
+        else:  # database
+            tmy_ready = self.selected_station is not None and self.tmy_data is not None
+        
+        if (tmy_ready and self.output_dir.get() and self.channel_values is not None):
             self.generate_button.configure(state='normal')
         else:
             self.generate_button.configure(state='disabled')
@@ -383,16 +748,59 @@ class LEDSSControlPatternGUI:
             self.queue.put(("progress", 10))
             self.queue.put(("status", "Calculating solar positions..."))
             
-            if self.use_max_irradiance.get():
-                # Find day with maximum irradiance
+            mode = self.day_mode.get()
+            month = self.selected_month.get()
+            day = self.selected_day.get()
+            
+            if mode == "max_global":
+                # Find day with maximum irradiance globally
                 max_ghi_day = self.tmy_data.iloc[self.tmy_data['ghi'].argmax()]
                 day_data = self.tmy_data[(self.tmy_data['month'] == max_ghi_day['month']) & 
                                         (self.tmy_data['day'] == max_ghi_day['day'])]
-                day_name = f"Max_GHI_Day_{max_ghi_day['month']:02d}-{max_ghi_day['day']:02d}"
+                day_name = f"Max_GHI_Global_{max_ghi_day['month']:02d}-{max_ghi_day['day']:02d}"
+                
+            elif mode == "max_local":
+                # Find day with maximum irradiance within ±10 days of selected day
+                import datetime
+                
+                # Create target date for the year (using 2000 as reference year)
+                try:
+                    target_date = datetime.date(2000, month, day)
+                except ValueError:
+                    # Handle invalid dates (like Feb 29 in non-leap year)
+                    target_date = datetime.date(2000, month, min(day, 28))
+                
+                # Create date range ±10 days
+                start_date = target_date - datetime.timedelta(days=10)
+                end_date = target_date + datetime.timedelta(days=10)
+                
+                # Filter TMY data for the date range (handling year boundaries)
+                if start_date.year == end_date.year:
+                    # Simple case: no year boundary crossing
+                    mask = ((self.tmy_data['month'] == start_date.month) & (self.tmy_data['day'] >= start_date.day) |
+                           (self.tmy_data['month'] > start_date.month)) & \
+                           ((self.tmy_data['month'] == end_date.month) & (self.tmy_data['day'] <= end_date.day) |
+                           (self.tmy_data['month'] < end_date.month))
+                else:
+                    # Year boundary crossing (e.g., Dec 25 ± 10 days includes Jan dates)
+                    mask = ((self.tmy_data['month'] == start_date.month) & (self.tmy_data['day'] >= start_date.day)) | \
+                           (self.tmy_data['month'] > start_date.month) | \
+                           ((self.tmy_data['month'] == end_date.month) & (self.tmy_data['day'] <= end_date.day)) | \
+                           (self.tmy_data['month'] < end_date.month)
+                
+                date_range_data = self.tmy_data[mask]
+                
+                if len(date_range_data) == 0:
+                    raise ValueError(f"No data found in ±10 days around {month:02d}-{day:02d}")
+                
+                # Find maximum GHI day within this range
+                max_ghi_day = date_range_data.iloc[date_range_data['ghi'].argmax()]
+                day_data = self.tmy_data[(self.tmy_data['month'] == max_ghi_day['month']) & 
+                                        (self.tmy_data['day'] == max_ghi_day['day'])]
+                day_name = f"Max_GHI_Local_{month:02d}-{day:02d}_Found_{max_ghi_day['month']:02d}-{max_ghi_day['day']:02d}"
+                
             else:
                 # Use selected specific day
-                month = self.selected_month.get()
-                day = self.selected_day.get()
                 day_data = self.tmy_data[(self.tmy_data['month'] == month) & (self.tmy_data['day'] == day)]
                 day_name = f"{month:02d}-{day:02d}"
             
@@ -489,9 +897,7 @@ Output Directory: {output_dir}
             self.queue.put(("complete", summary))
             
         except Exception as e:
-            import traceback
-            error_msg = f"{str(e)}\n\nFull traceback:\n{traceback.format_exc()}"
-            self.queue.put(("error", error_msg))
+            self.queue.put(("error", str(e)))
     
     def _map_sunpath_to_channels(self, pos_sunup):
         """Map sunpath data to channel values using interpolation"""
@@ -589,7 +995,7 @@ Output Directory: {output_dir}
     
     def _create_and_save_plot(self, control_pattern, day_name, output_dir):
         """Create and save the visualization plot"""
-        # Ensure we have a figure and axis
+        # Ensure plot objects exist
         if self.fig is None or self.ax is None:
             self.create_empty_plot()
         
@@ -655,21 +1061,29 @@ Output Directory: {output_dir}
         self.fig.savefig(plot_file, dpi=300, bbox_inches='tight')
         
         # Update canvas
-        try:
-            if self.canvas is not None:
-                self.canvas.draw()
-        except Exception as e:
-            print(f"Warning: Could not update canvas: {e}")
+        self.canvas.draw()
         
         return plot_file
     
     def clear_results(self):
         """Clear the results display"""
         self.summary_text.delete(1.0, tk.END)
-        self.ax.clear()
-        self.ax.text(0.5, 0.5, 'No data to display', ha='center', va='center', transform=self.ax.transAxes)
-        self.ax.set_title('LEDSS Control Pattern Visualization')
-        self.canvas.draw()
+        
+        # Clear the plot safely
+        if self.fig is not None and self.ax is not None:
+            # Remove colorbar if it exists
+            if hasattr(self, 'colorbar') and self.colorbar is not None:
+                try:
+                    self.colorbar.remove()
+                    self.colorbar = None
+                except:
+                    pass
+            
+            self.ax.clear()
+            self.ax.text(0.5, 0.5, 'No data to display', ha='center', va='center', transform=self.ax.transAxes)
+            self.ax.set_title('LEDSS Control Pattern Visualization')
+            self.canvas.draw()
+        
         self.control_pattern = None
         self.status_var.set("Results cleared")
     
@@ -699,6 +1113,7 @@ Output Directory: {output_dir}
         
         # Schedule next check
         self.root.after(100, self.check_queue)
+
 
 def main():
     root = tk.Tk()
