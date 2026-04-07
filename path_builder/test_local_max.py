@@ -128,3 +128,4 @@ def test_local_max_logic():
 if __name__ == "__main__":
     import numpy as np
     test_local_max_logic()
+

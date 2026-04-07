@@ -5,11 +5,12 @@ A standalone GUI application for generating LEDSS control patterns from TMY weat
 """
 
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, PhotoImage
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 from scipy.spatial.distance import cdist
 import pvlib
@@ -21,6 +22,9 @@ import queue
 class LEDSSControlPatternGUI:
     def __init__(self, root):
         self.root = root
+        # self.root.iconbitmap("path_builder_logo.ico")
+        img = PhotoImage(file='path_builder_logo.png')
+        self.root.iconphoto(False, img)
         self.root.title("LEDSS Control Pattern Generator")
         self.root.geometry("1000x700")
         
@@ -33,6 +37,17 @@ class LEDSSControlPatternGUI:
         self.progress_var = tk.DoubleVar()
         self.status_var = tk.StringVar(value="Ready")
         
+        # Manual sunpath variables
+        self.start_azimuth = tk.DoubleVar(value=75.0)  # East (positive)
+        self.end_azimuth = tk.DoubleVar(value=-75.0)   # West (negative)
+        self.start_elevation = tk.DoubleVar(value=15.0)
+        self.end_elevation = tk.DoubleVar(value=15.0)
+        self.max_elevation = tk.DoubleVar(value=60.0)
+        self.path_duration = tk.DoubleVar(value=8.0)  # hours
+        self.start_irradiance = tk.DoubleVar(value=100.0)
+        self.max_irradiance = tk.DoubleVar(value=1000.0)
+        self.end_irradiance = tk.DoubleVar(value=100.0)
+        
         # Data storage
         self.tmy_data = None
         self.location = None
@@ -42,11 +57,7 @@ class LEDSSControlPatternGUI:
         self.climate_database = None
         self.selected_station = None
         
-        # Plot attributes
-        self.fig = None
-        self.ax = None
-        self.canvas = None
-        self.colorbar = None
+        # Removed plot attributes - no more embedded plotting
         
         # Queue for thread communication
         self.queue = queue.Queue()
@@ -121,6 +132,8 @@ class LEDSSControlPatternGUI:
                        value="max_global", command=self.toggle_day_selection).grid(row=2, column=0, sticky=tk.W, pady=2)
         ttk.Radiobutton(day_frame, text="Maximum Irradiance Day (±10 days)", variable=self.day_mode, 
                        value="max_local", command=self.toggle_day_selection).grid(row=3, column=0, sticky=tk.W, pady=2)
+        ttk.Radiobutton(day_frame, text="Manual Sunpath", variable=self.day_mode, 
+                       value="manual", command=self.toggle_day_selection).grid(row=4, column=0, sticky=tk.W, pady=2)
         
         # Specific day controls (used for both specific day and local max)
         self.day_controls_frame = ttk.Frame(day_frame)
@@ -130,6 +143,52 @@ class LEDSSControlPatternGUI:
         self.local_max_label = ttk.Label(day_frame, text="(Searches ±10 days around selected date)", 
                                         font=('Arial', 8), foreground='gray')
         self.local_max_label.grid(row=3, column=1, columnspan=2, sticky=tk.W, padx=(20, 0))
+        
+        # Manual sunpath controls
+        self.manual_controls_frame = ttk.Frame(day_frame)
+        self.manual_controls_frame.grid(row=4, column=1, columnspan=2, sticky=(tk.W, tk.E), padx=(20, 0), pady=5)
+        self.manual_controls_frame.columnconfigure(1, weight=1)
+        self.manual_controls_frame.columnconfigure(3, weight=1)
+        self.manual_controls_frame.columnconfigure(5, weight=1)
+        
+        # Row 1: Azimuth parameters
+        ttk.Label(self.manual_controls_frame, text="Start Az (E+):").grid(row=0, column=0, sticky=tk.W, padx=(0, 5))
+        start_az_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.start_azimuth, width=8)
+        start_az_entry.grid(row=0, column=1, sticky=(tk.W, tk.E), padx=(0, 10))
+        
+        ttk.Label(self.manual_controls_frame, text="End Az (W-):").grid(row=0, column=2, sticky=tk.W, padx=(0, 5))
+        end_az_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.end_azimuth, width=8)
+        end_az_entry.grid(row=0, column=3, sticky=(tk.W, tk.E), padx=(0, 10))
+        
+        ttk.Label(self.manual_controls_frame, text="Duration (h):").grid(row=0, column=4, sticky=tk.W, padx=(0, 5))
+        duration_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.path_duration, width=8)
+        duration_entry.grid(row=0, column=5, sticky=(tk.W, tk.E))
+        
+        # Row 2: Elevation parameters
+        ttk.Label(self.manual_controls_frame, text="Start El:").grid(row=1, column=0, sticky=tk.W, padx=(0, 5), pady=(5, 0))
+        start_el_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.start_elevation, width=8)
+        start_el_entry.grid(row=1, column=1, sticky=(tk.W, tk.E), padx=(0, 10), pady=(5, 0))
+        
+        ttk.Label(self.manual_controls_frame, text="End El:").grid(row=1, column=2, sticky=tk.W, padx=(0, 5), pady=(5, 0))
+        end_el_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.end_elevation, width=8)
+        end_el_entry.grid(row=1, column=3, sticky=(tk.W, tk.E), padx=(0, 10), pady=(5, 0))
+        
+        ttk.Label(self.manual_controls_frame, text="Max El:").grid(row=1, column=4, sticky=tk.W, padx=(0, 5), pady=(5, 0))
+        max_el_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.max_elevation, width=8)
+        max_el_entry.grid(row=1, column=5, sticky=(tk.W, tk.E), pady=(5, 0))
+        
+        # Row 3: Irradiance parameters
+        ttk.Label(self.manual_controls_frame, text="Start GHI:").grid(row=2, column=0, sticky=tk.W, padx=(0, 5), pady=(5, 0))
+        start_ghi_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.start_irradiance, width=8)
+        start_ghi_entry.grid(row=2, column=1, sticky=(tk.W, tk.E), padx=(0, 10), pady=(5, 0))
+        
+        ttk.Label(self.manual_controls_frame, text="Max GHI:").grid(row=2, column=2, sticky=tk.W, padx=(0, 5), pady=(5, 0))
+        max_ghi_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.max_irradiance, width=8)
+        max_ghi_entry.grid(row=2, column=3, sticky=(tk.W, tk.E), padx=(0, 10), pady=(5, 0))
+        
+        ttk.Label(self.manual_controls_frame, text="End GHI:").grid(row=2, column=4, sticky=tk.W, padx=(0, 5), pady=(5, 0))
+        end_ghi_entry = ttk.Entry(self.manual_controls_frame, textvariable=self.end_irradiance, width=8)
+        end_ghi_entry.grid(row=2, column=5, sticky=(tk.W, tk.E), pady=(5, 0))
         
         ttk.Label(self.day_controls_frame, text="Month:").grid(row=0, column=0, sticky=tk.W, padx=(0, 5))
         month_combo = ttk.Combobox(self.day_controls_frame, textvariable=self.selected_month, 
@@ -202,12 +261,21 @@ class LEDSSControlPatternGUI:
         self.summary_frame.columnconfigure(0, weight=1)
         self.summary_frame.rowconfigure(0, weight=1)
         
-        # Plot tab
+        # Plot info tab (no embedded plot)
         self.plot_frame = ttk.Frame(self.results_notebook)
-        self.results_notebook.add(self.plot_frame, text="Visualization")
+        self.results_notebook.add(self.plot_frame, text="Plot Info")
         
-        # Initialize with empty plot
-        self.create_empty_plot()
+        # Plot info text
+        self.plot_info_text = tk.Text(self.plot_frame, height=6, wrap=tk.WORD)
+        plot_info_scroll = ttk.Scrollbar(self.plot_frame, orient="vertical", command=self.plot_info_text.yview)
+        self.plot_info_text.configure(yscrollcommand=plot_info_scroll.set)
+        self.plot_info_text.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        plot_info_scroll.grid(row=0, column=1, sticky=(tk.N, tk.S))
+        self.plot_frame.columnconfigure(0, weight=1)
+        self.plot_frame.rowconfigure(0, weight=1)
+        
+        # Initial message
+        self.plot_info_text.insert(1.0, "Plot visualization will be saved as PNG file when control pattern is generated.\n\nNo embedded plot display to avoid GUI threading issues.")
         
         # Set initial state
         self.update_generate_button_state()
@@ -219,15 +287,7 @@ class LEDSSControlPatternGUI:
         # Load climate database
         self.load_climate_database()
     
-    def create_empty_plot(self):
-        """Create an empty matplotlib plot"""
-        self.fig, self.ax = plt.subplots(figsize=(8, 5))
-        self.ax.text(0.5, 0.5, 'No data to display', ha='center', va='center', transform=self.ax.transAxes)
-        self.ax.set_title('LEDSS Control Pattern Visualization')
-        
-        self.canvas = FigureCanvasTkAgg(self.fig, self.plot_frame)
-        self.canvas.draw()
-        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+    # Removed plot-related methods - no more embedded plotting
     
     def browse_tmy_file(self):
         """Browse for TMY weather file"""
@@ -564,23 +624,36 @@ class LEDSSControlPatternGUI:
         """Toggle between different day selection modes"""
         mode = self.day_mode.get()
         
-        if mode == "specific" or mode == "max_local":
-            # Enable day controls for specific day and local max modes
+        if mode == "specific" or mode == "max_local" or mode == "max_global":
+            # Enable day controls for TMY-based modes
             for widget in self.day_controls_frame.winfo_children():
                 if isinstance(widget, ttk.Combobox):
                     widget.configure(state='readonly')
                 else:
                     widget.configure(state='normal')
             
+            # Show/hide day controls and manual controls
+            self.day_controls_frame.grid()
+            self.manual_controls_frame.grid_remove()
+            
             # Show/hide the explanation label
             if mode == "max_local":
                 self.local_max_label.grid()
             else:
                 self.local_max_label.grid_remove()
+                
+        elif mode == "manual":
+            # Enable manual controls, disable day controls
+            self.day_controls_frame.grid_remove()
+            self.manual_controls_frame.grid()
+            self.local_max_label.grid_remove()
+            
         else:
-            # Disable day controls for global max irradiance mode
+            # This else clause should never be reached now, but keeping for safety
             for widget in self.day_controls_frame.winfo_children():
                 widget.configure(state='disabled')
+            self.day_controls_frame.grid()
+            self.manual_controls_frame.grid_remove()
             self.local_max_label.grid_remove()
     
     def update_day_range(self, event=None):  # event parameter needed for callback
@@ -666,8 +739,8 @@ class LEDSSControlPatternGUI:
     
     def create_dummy_calibration_data(self):
         """Create dummy calibration data for testing when real data is not available"""
-        # Create a grid of calibration points
-        irradiances = [0, 250, 500, 750, 1000]
+        # Create a grid of calibration points using binned GHI values
+        irradiances = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]  # 100 W/m² bins
         azimuths = [0, 15, 30, 45]
         elevations = [15, 30, 45, 60, 72]
         
@@ -675,10 +748,27 @@ class LEDSSControlPatternGUI:
         for irr in irradiances:
             for az in azimuths:
                 for el in elevations:
-                    # Simple linear mapping for dummy data
-                    ir_val = min(35, irr * 0.035)
-                    ww_val = min(61, irr * 0.061)
-                    cw_val = min(61, irr * 0.061)
+                    if irr < 100:
+                        # Below 100 W/m², all channels are 0
+                        ir_val = 0
+                        ww_val = 0
+                        cw_val = 0
+                    else:
+                        # Linear mapping scaled to new constraints
+                        # Scale to use full 0-60 range at 1000 W/m²
+                        scale_factor = irr / 1000.0
+                        
+                        # All channels scale together to achieve target irradiance
+                        # Use same scaling for all channels since they work together
+                        base_power = scale_factor * 60  # Scale to full range
+                        ir_val = min(60, base_power * 0.5)  # IR needs half the power (2x efficiency)
+                        ww_val = min(60, base_power)        # WW at full scaling
+                        cw_val = min(60, base_power)        # CW at full scaling
+                        
+                        # Quantize to steps of 10
+                        ir_val = max(0, int(np.ceil(ir_val / 10) * 10)) if ir_val >= 10 else 0
+                        ww_val = max(0, int(np.ceil(ww_val / 10) * 10)) if ww_val >= 10 else 0
+                        cw_val = max(0, int(np.ceil(cw_val / 10) * 10)) if cw_val >= 10 else 0
                     
                     data.append({
                         'Irradiance': irr,
@@ -717,17 +807,25 @@ class LEDSSControlPatternGUI:
     
     def update_generate_button_state(self):
         """Update the state of the generate button based on inputs"""
-        # Check TMY data availability based on source
-        tmy_ready = False
-        if self.tmy_source.get() == "local":
-            tmy_ready = self.tmy_path.get() and self.tmy_data is not None
-        else:  # database
-            tmy_ready = self.selected_station is not None and self.tmy_data is not None
-        
-        if (tmy_ready and self.output_dir.get() and self.channel_values is not None):
-            self.generate_button.configure(state='normal')
+        # Check if manual mode is selected
+        if self.day_mode.get() == "manual":
+            # For manual mode, only need output directory and calibration data
+            if (self.output_dir.get() and self.channel_values is not None):
+                self.generate_button.configure(state='normal')
+            else:
+                self.generate_button.configure(state='disabled')
         else:
-            self.generate_button.configure(state='disabled')
+            # Check TMY data availability based on source
+            tmy_ready = False
+            if self.tmy_source.get() == "local":
+                tmy_ready = self.tmy_path.get() and self.tmy_data is not None
+            else:  # database
+                tmy_ready = self.selected_station is not None and self.tmy_data is not None
+            
+            if (tmy_ready and self.output_dir.get() and self.channel_values is not None):
+                self.generate_button.configure(state='normal')
+            else:
+                self.generate_button.configure(state='disabled')
     
     def generate_pattern(self):
         """Generate the LEDSS control pattern in a separate thread"""
@@ -753,11 +851,12 @@ class LEDSSControlPatternGUI:
             day = self.selected_day.get()
             
             if mode == "max_global":
-                # Find day with maximum irradiance globally
+                # Find day with maximum irradiance globally (entire year)
+                # This is like the ±10 day search but across the whole year
                 max_ghi_day = self.tmy_data.iloc[self.tmy_data['ghi'].argmax()]
                 day_data = self.tmy_data[(self.tmy_data['month'] == max_ghi_day['month']) & 
                                         (self.tmy_data['day'] == max_ghi_day['day'])]
-                day_name = f"Max_GHI_Global_{max_ghi_day['month']:02d}-{max_ghi_day['day']:02d}"
+                day_name = f"Max_GHI_Global_Selected_{month:02d}-{day:02d}_Found_{max_ghi_day['month']:02d}-{max_ghi_day['day']:02d}"
                 
             elif mode == "max_local":
                 # Find day with maximum irradiance within ±10 days of selected day
@@ -798,6 +897,68 @@ class LEDSSControlPatternGUI:
                 day_data = self.tmy_data[(self.tmy_data['month'] == max_ghi_day['month']) & 
                                         (self.tmy_data['day'] == max_ghi_day['day'])]
                 day_name = f"Max_GHI_Local_{month:02d}-{day:02d}_Found_{max_ghi_day['month']:02d}-{max_ghi_day['day']:02d}"
+                
+            elif mode == "manual":
+                # Generate manual sunpath - no TMY data needed
+                control_pattern = self._generate_manual_sunpath()
+                day_name = f"Manual_Sunpath_{self.start_azimuth.get():.0f}to{self.end_azimuth.get():.0f}az_{self.start_elevation.get():.0f}to{self.end_elevation.get():.0f}el"
+                
+                # Skip the rest of the TMY-based processing
+                self.queue.put(("progress", 80))
+                self.queue.put(("status", "Saving files..."))
+                
+                # Step 4: Save files
+                output_dir = Path(self.output_dir.get())
+                output_dir.mkdir(exist_ok=True)
+                
+                # Save main control pattern
+                main_file = output_dir / f"ledss_control_pattern_{day_name}.csv"
+                ledss_df = self._create_ledss_format(control_pattern)
+                ledss_df.to_csv(main_file, sep=';', index=False, header=False)
+                
+                # Save speed-up versions
+                speed_up_files = []
+                for factor in [2, 3, 4, 5, 10]:
+                    speed_file = output_dir / f"ledss_control_pattern_{day_name}_{factor}X.csv"
+                    ledss_df.iloc[::factor].to_csv(speed_file, sep=';', index=False, header=False)
+                    speed_up_files.append(speed_file.name)
+                
+                # Save with timestamps for reference
+                timestamp_file = output_dir / f"ledss_control_pattern_{day_name}_with_timestamps.csv"
+                control_pattern[['ghi', 'ledss_azimuth', 'elevation', 'IR', 'WW', 'CW']].to_csv(timestamp_file)
+                
+                self.queue.put(("progress", 90))
+                self.queue.put(("status", "Creating visualization..."))
+                
+                # Step 5: Create plot file
+                plot_file = self._create_plot_file(control_pattern, day_name, output_dir)
+                
+                self.queue.put(("progress", 100))
+                
+                # Prepare results summary for manual mode
+                summary = f"""Generation Complete!
+
+Manual Sunpath Configuration:
+Azimuth: {self.start_azimuth.get():.1f}° to {self.end_azimuth.get():.1f}° (LEDSS coordinates)
+Elevation: {self.start_elevation.get():.1f}° to {self.end_elevation.get():.1f}° (max: {self.max_elevation.get():.1f}°)
+Duration: {self.path_duration.get():.1f} hours
+Irradiance: {self.start_irradiance.get():.0f} to {self.max_irradiance.get():.0f} to {self.end_irradiance.get():.0f} W/m²
+Time Points: {len(control_pattern)}
+
+Files Generated:
+• {main_file.name} (Main control pattern)
+• {', '.join(speed_up_files)} (Speed-up versions)
+• {timestamp_file.name} (With timestamps)
+• {plot_file.name} (Visualization)
+
+Output Directory: {output_dir}
+"""
+                
+                # Store results for display
+                self.control_pattern = control_pattern
+                
+                self.queue.put(("complete", summary))
+                return
                 
             else:
                 # Use selected specific day
@@ -867,8 +1028,8 @@ class LEDSSControlPatternGUI:
             self.queue.put(("progress", 90))
             self.queue.put(("status", "Creating visualization..."))
             
-            # Step 5: Create and save plot
-            plot_file = self._create_and_save_plot(control_pattern, day_name, output_dir)
+            # Step 5: Create plot file (simple matplotlib file output)
+            plot_file = self._create_plot_file(control_pattern, day_name, output_dir)
             
             self.queue.put(("progress", 100))
             
@@ -900,7 +1061,7 @@ Output Directory: {output_dir}
             self.queue.put(("error", str(e)))
     
     def _map_sunpath_to_channels(self, pos_sunup):
-        """Map sunpath data to channel values using interpolation"""
+        """Map sunpath data to channel values using interpolation with quantization"""
         result_df = pos_sunup.copy()
         
         # Initialize channel columns
@@ -913,34 +1074,112 @@ Output Directory: {output_dir}
             azimuth = row['ledss_azimuth']
             elevation = row['elevation']
             
+            # Bin GHI to 100 W/m² levels
+            ghi_binned = self._bin_ghi(ghi)
+            
             # Handle zero or very low irradiance
-            if ghi < 10:
+            if ghi_binned < 100:
                 for channel in ['IR', 'WW', 'CW']:
                     result_df.loc[idx, channel] = 0
                 continue
             
-            # Create query point
-            query_point = np.array([[ghi, azimuth, elevation]])
+            # Create query point with binned GHI
+            query_point = np.array([[ghi_binned, azimuth, elevation]])
             
             # Interpolate each channel
             for channel in ['IR', 'WW', 'CW']:
                 try:
                     value = self._interpolate_channel_value(channel, query_point)
-                    result_df.loc[idx, channel] = value
+                    # Quantize to nearest 10, enforce range constraints
+                    quantized_value = self._quantize_channel_value(value)
+                    result_df.loc[idx, channel] = quantized_value
                 except Exception:
                     # Fallback: find nearest experimental point
                     distances = cdist(
-                        [[ghi, azimuth, elevation]], 
+                        [[ghi_binned, azimuth, elevation]], 
                         self.channel_values[['Irradiance', 'Azimuth', 'Elevation']].values
                     )
                     nearest_idx = np.argmin(distances)
-                    result_df.loc[idx, channel] = self.channel_values.iloc[nearest_idx][channel]
+                    fallback_value = self.channel_values.iloc[nearest_idx][channel]
+                    result_df.loc[idx, channel] = self._quantize_channel_value(fallback_value)
         
         # Handle any remaining NaN values
         for channel in ['IR', 'WW', 'CW']:
             result_df[channel] = result_df[channel].fillna(0)
         
         return result_df
+    
+    def _generate_manual_sunpath(self):
+        """Generate a manual sunpath based on user parameters"""
+        # Get parameters
+        start_az = self.start_azimuth.get()
+        end_az = self.end_azimuth.get()
+        start_el = self.start_elevation.get()
+        end_el = self.end_elevation.get()
+        max_el = self.max_elevation.get()
+        duration_hours = self.path_duration.get()
+        start_ghi = self.start_irradiance.get()
+        max_ghi = self.max_irradiance.get()
+        end_ghi = self.end_irradiance.get()
+        
+        # Validate that sun moves from East (positive) to West (negative)
+        if start_az <= end_az:
+            raise ValueError(f"Sun must move from East (positive, {start_az:.1f}°) to West (negative, {end_az:.1f}°). Start azimuth must be greater than end azimuth.")
+        
+        # Generate time points (minute resolution)
+        total_minutes = int(duration_hours * 60)
+        time_points = np.linspace(0, 1, total_minutes)  # Normalized time from 0 to 1
+        
+        # Generate azimuth path (linear interpolation)
+        azimuth_path = np.linspace(start_az, end_az, total_minutes)
+        
+        # Generate elevation path (parabolic - starts low, peaks in middle, ends low)
+        # Use quadratic function that starts at start_el, peaks at max_el, ends at end_el
+        t = time_points
+        # Parabolic equation: el = a*t^2 + b*t + c
+        # At t=0: start_el, at t=0.5: max_el, at t=1: end_el
+        # Solving: c = start_el, a + b + c = end_el, 0.25*a + 0.5*b + c = max_el
+        # parabola must open downward so max_el is negative
+        max_el = max_el * -1
+        
+        c = start_el
+        a = 2 * (2 * max_el - start_el - end_el)
+        b = end_el - start_el - a
+        elevation_path = a * t**2 + b * t + c
+        
+        # Generate irradiance path (similar parabolic shape)
+        # Starts at start_ghi, peaks at max_ghi, ends at end_ghi
+        # parabola must open downward so max_ghi is negative
+        max_ghi = max_ghi * -1
+        
+        c_ghi = start_ghi
+        a_ghi = 2 * (2 * max_ghi - start_ghi - end_ghi)
+        b_ghi = end_ghi - start_ghi - a_ghi
+        ghi_path = a_ghi * t**2 + b_ghi * t + c_ghi
+        
+        # Ensure non-negative GHI values
+        ghi_path = np.maximum(ghi_path, 0)
+        
+        # Create DataFrame with synthetic timestamps
+        import datetime
+        start_time = datetime.datetime(2024, 6, 21, 6, 0)  # Start at 6 AM on June 21
+        timestamps = [start_time + datetime.timedelta(minutes=i) for i in range(total_minutes)]
+        
+        # Create control pattern DataFrame
+        control_pattern = pd.DataFrame({
+            'timestamp': timestamps,
+            'ledss_azimuth': azimuth_path,
+            'elevation': elevation_path,
+            'ghi': ghi_path
+        })
+        
+        # Set index to timestamps for compatibility with existing code
+        control_pattern.set_index('timestamp', inplace=True)
+        
+        # Map to channel values using the same interpolation as TMY data
+        control_pattern = self._map_sunpath_to_channels(control_pattern)
+        
+        return control_pattern
     
     def _interpolate_channel_value(self, channel, query_point):
         """Interpolate a single channel value with fallback methods"""
@@ -951,11 +1190,29 @@ Output Directory: {output_dir}
         if np.isnan(result):
             result = self.interpolators[channel]['nearest'](query_point)
         
-        # Ensure result is within reasonable bounds
-        _, max_val = self.interpolators[channel]['values_range']
-        result = np.clip(result, 0, max_val * 1.1)  # Allow 10% extrapolation
+        # Ensure result is within LEDSS hardware bounds (0-60)
+        result = np.clip(result, 0, 60)
         
         return result
+    
+    def _bin_ghi(self, ghi):
+        """Bin GHI values to 100 W/m² levels"""
+        if ghi < 50:  # Below 50 W/m² rounds to 0
+            return 0
+        else:
+            # Round to nearest 100 W/m²
+            return round(ghi / 100) * 100
+    
+    def _quantize_channel_value(self, value):
+        """Quantize channel values to steps of 10 with proper range constraints"""
+        if value < 10:
+            return 0  # Below 10 = no power
+        else:
+            # Round up to nearest 10, cap at 60
+            if len(value)==1:
+                value = value[0]
+            quantized = min(60, int(np.ceil(value / 10) * 10))
+            return quantized
     
     def _create_ledss_format(self, control_pattern):
         """Create LEDSS format CSV with 108 columns"""
@@ -993,41 +1250,59 @@ Output Directory: {output_dir}
         
         return pd.DataFrame(ledss_data)
     
-    def _create_and_save_plot(self, control_pattern, day_name, output_dir):
-        """Create and save the visualization plot"""
-        # Ensure plot objects exist
-        if self.fig is None or self.ax is None:
-            self.create_empty_plot()
+    def _create_plot_file(self, control_pattern, day_name, output_dir):
+        """Create and save the visualization plot as a file (no GUI embedding)"""
+        import matplotlib
+        matplotlib.use('Agg')  # Use non-interactive backend
+        import matplotlib.pyplot as plt
         
-        # Clear the existing plot
-        self.ax.clear()
+        # Create a fresh figure for file output only
+        fig, ax = plt.subplots(figsize=(12, 8))
         
         # Prepare output dataframe
         output_df = control_pattern[['ledss_azimuth', 'elevation', 'IR', 'WW', 'CW', 'ghi']].copy()
         output_df.columns = ['x_position', 'y_position', 'IR', 'WW', 'CW', 'ghi']
         
-        # Main scatter plot (GHI vs azimuth/elevation)
-        cax = self.ax.scatter(
+        # Bin GHI values for discrete colorbar (same as processing)
+        output_df['ghi_binned'] = output_df['ghi'].apply(self._bin_ghi)
+        
+        # Define discrete color levels (100 W/m² bins)
+        ghi_levels = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
+        
+        # Main scatter plot with discrete GHI levels
+        cax = ax.scatter(
             x=output_df['x_position'], y=output_df['y_position'], 
-            c=output_df['ghi'], cmap='inferno', vmin=0, vmax=1000,
-            zorder=10
+            c=output_df['ghi_binned'], cmap='inferno', 
+            vmin=0, vmax=1000, zorder=10, s=30
         )
         
-        self.ax.set_ylim(0, 95)
-        self.ax.set_ylabel('Elevation (° from Horizon)')
-        self.ax.set_xlim(-91, 95)
-        self.ax.set_xlabel('Azimuth (° from South, 90=East, 0=South, -90=West)')
+        ax.set_ylim(0, 105)
+        ax.set_ylabel('Elevation (° from Horizon)')
+        ax.set_yticks([0, 10, 20, 30, 40, 50, 60, 70, 80, 90])
+        ax.set_xlim(-91, 95)
+        ax.set_xlabel('Azimuth (° from South, 90=East, 0=South, -90=West)')
         
-        # Add colorbar
-        if hasattr(self, 'colorbar') and self.colorbar is not None:
-            self.colorbar.remove()
-        self.colorbar = self.fig.colorbar(cax, ax=self.ax, label='GHI (W/m²)', orientation='horizontal', shrink=0.5)
+        # Add discrete colorbar
+        axins = inset_axes(ax,
+                            width="40%",  # width: 5% of parent_bbox width
+                            height="5%",  # height: 50%
+                            loc="lower left",
+                            bbox_to_anchor=(0.02, 0.9, 1, 1),
+                            bbox_transform=ax.transAxes,
+                            borderpad=0,
+                        )
+        colorbar = fig.colorbar(cax, cax=axins, 
+                               orientation='horizontal', shrink=0.6,
+                               ticks=ghi_levels, format='%d',
+                               )
+        colorbar.ax.set_title('GHI (W/m²)', fontsize=12)
+
         
         # Create a second y-axis for the grouped bar plot
-        ax2 = self.ax.twinx()
-        self.ax.set_zorder(2)
+        ax2 = ax.twinx()
+        ax.set_zorder(2)
         ax2.set_zorder(1)
-        self.ax.patch.set_visible(False)
+        ax.patch.set_visible(False)
         
         # Prepare data: group by azimuth bins (every 5 degrees)
         d = 5
@@ -1042,47 +1317,37 @@ Output Directory: {output_dir}
             x = np.array(az_bin_centers)
             
             # Plot grouped bars for each channel
-            ax2.bar(x - bar_width, grouped['IR'], width=bar_width, label='IR', color='tab:red', alpha=1, zorder=1)
-            ax2.bar(x, grouped['WW'], width=bar_width, label='WW', color='tab:orange', alpha=1, zorder=1)
-            ax2.bar(x + bar_width, grouped['CW'], width=bar_width, label='CW', color='tab:blue', alpha=1, zorder=1)
+            ax2.bar(x - bar_width, grouped['IR'], width=bar_width, label='IR', color='tab:red', alpha=0.8, zorder=1)
+            ax2.bar(x, grouped['WW'], width=bar_width, label='WW', color='tab:orange', alpha=0.8, zorder=1)
+            ax2.bar(x + bar_width, grouped['CW'], width=bar_width, label='CW', color='tab:blue', alpha=0.8, zorder=1)
             
             ax2.set_ylabel('Channel Value')
-            ax2.set_ylim(0, max(grouped[['IR','WW','CW']].max()) * 1.2)
+            ax2.set_ylim(0, 70)
+            ax2.set_yticks([0, 10, 20, 30, 40, 50, 60])
             ax2.legend(loc='upper right', title='Channel', ncols=3, frameon=False)
         
         ax2.set_axisbelow(True)
-        self.fig.tight_layout()
+        fig.tight_layout()
+        if self.location is None:   
+            title = f"Manual Sunpath"
+        else:
+            title = f"{self.location['city']}, {self.location['latitude']:.2f}°N, {self.location['longitude']:.2f}°E, {day_name}"
+        ax.set_title(title, loc='left')
         
-        title = f"{self.location['city']}, {self.location['latitude']:.2f}°N, {self.location['longitude']:.2f}°E, {day_name}"
-        self.ax.set_title(title, loc='left')
-        
-        # Save plot
+        # Save plot (no bbox_inches='tight' issues since we don't need to preserve the figure)
         plot_file = output_dir / f"ledss_control_pattern_{day_name}_plot.png"
-        self.fig.savefig(plot_file, dpi=300, bbox_inches='tight')
+        fig.savefig(plot_file, dpi=300, bbox_inches='tight')
         
-        # Update canvas
-        self.canvas.draw()
+        # Clean up
+        plt.close(fig)
         
         return plot_file
     
     def clear_results(self):
         """Clear the results display"""
         self.summary_text.delete(1.0, tk.END)
-        
-        # Clear the plot safely
-        if self.fig is not None and self.ax is not None:
-            # Remove colorbar if it exists
-            if hasattr(self, 'colorbar') and self.colorbar is not None:
-                try:
-                    self.colorbar.remove()
-                    self.colorbar = None
-                except:
-                    pass
-            
-            self.ax.clear()
-            self.ax.text(0.5, 0.5, 'No data to display', ha='center', va='center', transform=self.ax.transAxes)
-            self.ax.set_title('LEDSS Control Pattern Visualization')
-            self.canvas.draw()
+        self.plot_info_text.delete(1.0, tk.END)
+        self.plot_info_text.insert(1.0, "Plot visualization will be saved as PNG file when control pattern is generated.\n\nNo embedded plot display to avoid GUI threading issues.")
         
         self.control_pattern = None
         self.status_var.set("Results cleared")
@@ -1100,6 +1365,8 @@ Output Directory: {output_dir}
                 elif message_type == "complete":
                     self.summary_text.delete(1.0, tk.END)
                     self.summary_text.insert(1.0, data)
+                    self.plot_info_text.delete(1.0, tk.END)
+                    self.plot_info_text.insert(1.0, "Plot file generated successfully!\n\nCheck the output directory for the high-resolution PNG visualization.")
                     self.status_var.set("Generation completed successfully!")
                     self.generate_button.configure(state='normal')
                 elif message_type == "error":
