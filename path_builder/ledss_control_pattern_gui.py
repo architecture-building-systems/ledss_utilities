@@ -47,6 +47,10 @@ class LEDSSControlPatternGUI:
         self.start_irradiance = tk.DoubleVar(value=100.0)
         self.max_irradiance = tk.DoubleVar(value=1000.0)
         self.end_irradiance = tk.DoubleVar(value=100.0)
+
+        # Facade orientation (compass degrees, 180 = due south)
+        self.facade_azimuth = tk.DoubleVar(value=180.0)
+        self.using_dummy_calibration = False
         
         # Data storage
         self.tmy_data = None
@@ -217,6 +221,9 @@ class LEDSSControlPatternGUI:
         # Speed-up factors
         ttk.Label(options_frame, text="Generate speed-up files:").grid(row=0, column=0, sticky=tk.W)
         ttk.Label(options_frame, text="2X, 3X, 4X, 5X, 10X", font=('Arial', 9)).grid(row=0, column=1, sticky=tk.W, padx=(10, 0))
+
+        ttk.Label(options_frame, text="Facade azimuth (°, 180 = S):").grid(row=1, column=0, sticky=tk.W, pady=(5, 0))
+        ttk.Entry(options_frame, textvariable=self.facade_azimuth, width=8).grid(row=1, column=1, sticky=tk.W, padx=(10, 0), pady=(5, 0))
         
         # Control buttons
         button_frame = ttk.Frame(main_frame)
@@ -725,6 +732,7 @@ class LEDSSControlPatternGUI:
                 # Create interpolators
                 self.create_interpolators()
                 
+                self.using_dummy_calibration = False
                 self.status_var.set(f"Loaded {len(self.channel_values)} calibration points")
                 
             except ImportError:
@@ -739,6 +747,7 @@ class LEDSSControlPatternGUI:
     
     def create_dummy_calibration_data(self):
         """Create dummy calibration data for testing when real data is not available"""
+        self.using_dummy_calibration = True
         # Create a grid of calibration points using binned GHI values
         irradiances = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]  # 100 W/m² bins
         azimuths = [0, 15, 30, 45]
@@ -829,6 +838,15 @@ class LEDSSControlPatternGUI:
     
     def generate_pattern(self):
         """Generate the LEDSS control pattern in a separate thread"""
+        if self.using_dummy_calibration:
+            proceed = messagebox.askyesno(
+                "Dummy calibration",
+                "No calibration data was loaded (scripts/collect_data.py not found).\n\n"
+                "Channel values will come from a built-in dummy table with no physical basis, "
+                "so the delivered irradiance will not match the target.\n\n"
+                "For calibrated patterns use generate_pattern_cli.py.\n\nContinue with dummy values?")
+            if not proceed:
+                return
         # Disable the generate button during processing
         self.generate_button.configure(state='disabled')
         self.progress_var.set(0)
@@ -984,12 +1002,14 @@ Output Directory: {output_dir}
             pos_df['ghi'] = ghi_on_sunup
             
             # Filter for LEDSS operational range
+            # Sun in front of the facade: |sun azimuth - facade azimuth| <= 90
+            facade_az = float(self.facade_azimuth.get())
+            rel_az = (pos_df['azimuth'] - facade_az + 180) % 360 - 180
             pos_sunup = pos_df[(pos_df['elevation'] >= 0) & 
-                              (pos_df['azimuth'] >= 90) & 
-                              (pos_df['azimuth'] <= 270)].copy()
+                              (rel_az.abs() <= 90)].copy()
             
-            # Convert to LEDSS azimuth coordinates
-            pos_sunup['ledss_azimuth'] = (pos_sunup['azimuth'] - 180) * -1
+            # Convert to LEDSS azimuth coordinates (east positive, relative to facade normal)
+            pos_sunup['ledss_azimuth'] = rel_az[pos_sunup.index] * -1
             
             self.queue.put(("progress", 40))
             self.queue.put(("status", "Mapping to channel values..."))
@@ -1042,6 +1062,8 @@ Time Points: {len(control_pattern)}
 GHI Range: {control_pattern['ghi'].min():.1f} - {control_pattern['ghi'].max():.1f} W/m²
 Azimuth Range: {control_pattern['ledss_azimuth'].min():.1f} - {control_pattern['ledss_azimuth'].max():.1f}°
 Elevation Range: {control_pattern['elevation'].min():.1f} - {control_pattern['elevation'].max():.1f}°
+Facade azimuth: {facade_az:.1f}°
+Calibration: {'DUMMY (no physical basis)' if self.using_dummy_calibration else 'loaded'}
 
 Files Generated:
 • {main_file.name} (Main control pattern)

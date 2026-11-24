@@ -135,6 +135,28 @@ Each CSV file contains 108 columns:
 
 **Format**: Semicolon-separated, no headers (ready for LEDSS import)
 
+## Calibrated patterns from the command line (`generate_pattern_cli.py`)
+
+`ledss_pattern_core.py` holds the sun path, channel mapping and file format as plain functions; `generate_pattern_cli.py` wraps them. Use these when the delivered irradiance has to follow the target, e.g. for collector tests.
+
+What differs from the GUI:
+- **Facade azimuth** is a parameter (`--facade-azimuth`, default 180 = due south, same as before).
+- **Calibrated channel mapping** instead of the binned (100 W/m²), rounded-up (10 % steps) or dummy mapping. Two constants from a normal-incidence pyranometer calibration: `k_ratio` (irradiance of IR 14 / WW 30 / CW 43 at scale 1) and `k_white` (irradiance of IR 0 / WW 30 / CW 43 at scale 1). Above the ratio threshold the fixed ratio is scaled in 1 % steps; below it, white channels only; below the white threshold, off. No channel is ever set between 0 and 10 %.
+- **No silent dummy fallback**: a calibration file, explicit constants, or `--provisional` (thesis Phase 1 estimates; output files are marked `PROVISIONAL`) is required.
+- **Hall setpoint file** (`hall_setpoint_<tag>.csv`, TMY dry-bulb per minute) next to the pattern.
+- `--start/--end` cut a time window; `--convert` turns a `_with_timestamps` reference file into the import format; `--validate` checks an import file (108 columns, minute counter, positions, modules equal, 10 % floor).
+
+Calibration file columns: `series` (`ratio` or `white`), `IR`, `WW`, `CW`, `G_mean_Wm2`.
+
+```bash
+python generate_pattern_cli.py --epw basel.epw --month 8 --day 10 --calibration cal.csv --out ./patterns
+python -m pytest tests -q        # LEDSS_TEST_EPW=<epw> enables the sun path tests
+```
+
+The GUI now also has a facade azimuth field and asks before generating with dummy calibration values.
+
+**Channel order:** the import file is IR, CW, WW; reference files and the simulator log are IR, WW, CW.
+
 ## Calibration Data
 
 The application uses pre-loaded experimental calibration data from:
