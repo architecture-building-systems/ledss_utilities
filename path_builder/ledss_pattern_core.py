@@ -29,7 +29,9 @@ For a target G:
   2. white band : else s = G / k_white; use the white-only setting if every
                   non-zero channel rounds to >= floor.
   3. off        : else all channels 0.
-Channels are integers (1 % steps), never between 0 and floor, capped at max.
+Channels are integers (1 % steps), never between 0 and floor. Above the cap of any
+ratio channel the whole setting is held at the cap (band "ratio_limited"), so the
+channel ratio, and with it the spectrum, never changes.
 """
 
 from __future__ import annotations
@@ -100,9 +102,14 @@ def map_channels(g: float, cal: ChannelCalibration) -> Tuple[int, int, int, str]
         return 0, 0, 0, "off"
     ch = _scaled(cal.ratio, g / cal.k_ratio)
     if _valid(ch, cal.floor):
-        capped = tuple(min(v, m) for v, m in zip(ch, cal.max_pct))
-        band = "ratio_capped" if capped != ch else "ratio"
-        return (*capped, band)
+        if any(v > m for v, m in zip(ch, cal.max_pct)):
+            # Scale the whole setting down to the first channel cap, so the
+            # spectrum (channel ratio) is kept; irradiance plateaus at g_ratio_max.
+            s_max = min(m / r for r, m in zip(cal.ratio, cal.max_pct) if r > 0)
+            ch = tuple(min(int(round(v * s_max)), m) if v > 0 else 0
+                       for v, m in zip(cal.ratio, cal.max_pct))
+            return (*ch, "ratio_limited")
+        return (*ch, "ratio")
     ch = _scaled(cal.white, g / cal.k_white)
     if _valid(ch, cal.floor):
         return (*ch, "white")

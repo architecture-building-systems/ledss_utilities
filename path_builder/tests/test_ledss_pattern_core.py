@@ -51,8 +51,13 @@ def test_band_thresholds():
     assert CAL.g_white_min == pytest.approx(9.5 / 30 * 370)
 
 
-def test_cap_marks_band():
-    assert core.map_channels(5000, CAL)[3] == "ratio_capped"
+def test_cap_keeps_ratio():
+    ir, ww, cw, band = core.map_channels(5000, CAL)
+    assert band == "ratio_limited"
+    assert max(ir, ww, cw) <= 60
+    # same setting as the target that just reaches the cap: spectrum unchanged
+    assert (ir, ww, cw) == core.map_channels(5000 * 2, CAL)[:3]
+    assert abs(ir / cw - 14 / 43) < 0.02 and abs(ww / cw - 30 / 43) < 0.02
 
 
 def test_fit_calibration(tmp_path):
