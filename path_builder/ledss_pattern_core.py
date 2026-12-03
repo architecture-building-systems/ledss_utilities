@@ -6,7 +6,9 @@ or the command line (see generate_pattern_cli.py).
 
 Conventions
 -----------
-- Facade azimuth: compass degrees (180 = due south). LEDSS azimuth is the sun
+- Facade azimuth: compass degrees (180 = due south).
+- Azimuth limit: minutes with the sun more than 78 deg from the facade normal
+  (beyond the LEDSS travel) are dropped by default. LEDSS azimuth is the sun
   azimuth relative to the facade normal, east positive:
       ledss_azimuth = -(sun_azimuth - facade_azimuth)
   With facade_azimuth = 180 this is identical to the original GUI.
@@ -165,11 +167,15 @@ def load_epw(epw_path: Path | str):
 
 def sunpath_for_day(data: pd.DataFrame, meta: dict, month: int, day: int,
                     facade_azimuth: float = 180.0,
+                    azimuth_limit: Optional[float] = 78.0,
                     clip_azimuth: Optional[float] = None,
                     start: Optional[str] = None, end: Optional[str] = None) -> pd.DataFrame:
     """
-    Minute-by-minute sun path for one TMY day, for the hours the sun is in
-    front of the facade (|relative azimuth| <= 90 deg, elevation >= 0).
+    Minute-by-minute sun path for one TMY day, for the minutes the simulator
+    can reach: sun above the horizon and |relative azimuth| <= azimuth_limit
+    (default 78 deg, the LEDSS travel limit). Minutes outside are dropped.
+    azimuth_limit=None keeps the whole facade half-space (|rel. az| <= 90 deg),
+    as the original GUI did; clip_azimuth then optionally clips the position.
 
     Same time handling as the original GUI (EPW index, GHI interpolated in time).
     start/end ('HH:MM', local standard time of the EPW) optionally cut a window.
@@ -186,7 +192,8 @@ def sunpath_for_day(data: pd.DataFrame, meta: dict, month: int, day: int,
             0 if col == "ghi" else day_data[col].mean())
     rel = (pos["azimuth"] - facade_azimuth + 180) % 360 - 180
     pos["ledss_azimuth"] = -rel
-    out = pos[(pos["elevation"] >= 0) & (rel.abs() <= 90)].copy()
+    lim = 90.0 if azimuth_limit is None else float(azimuth_limit)
+    out = pos[(pos["elevation"] >= 0) & (rel.abs() <= lim)].copy()
     if clip_azimuth is not None:
         out["ledss_azimuth"] = out["ledss_azimuth"].clip(-clip_azimuth, clip_azimuth)
     if start or end:
@@ -234,7 +241,7 @@ def reference_to_ledss(reference_csv: Path | str, out_csv: Path | str) -> pd.Dat
     return df
 
 
-def validate_ledss_file(path: Path | str, floor: int = 10) -> list:
+def validate_ledss_file(path: Path | str, floor: int = 10, azimuth_limit: float = 78.0) -> list:
     """Return a list of problems (empty = file looks valid)."""
     problems = []
     raw = pd.read_csv(path, sep=";", header=None)
@@ -243,8 +250,8 @@ def validate_ledss_file(path: Path | str, floor: int = 10) -> list:
         return problems
     if not (raw[0].diff().dropna() == 1).all() or raw[0].iloc[0] != 0:
         problems.append("minute column is not 0, 1, 2, ...")
-    if raw[1].abs().max() > 90:
-        problems.append("x_position outside +/-90 deg")
+    if raw[1].abs().max() > azimuth_limit + 1e-9:
+        problems.append(f"x_position outside +/-{azimuth_limit:g} deg (LEDSS travel)")
     if (raw[2] < 0).any() or (raw[2] > 90).any():
         problems.append("y_position outside 0-90 deg")
     for k, ch in enumerate(CHANNELS_FILE_ORDER):

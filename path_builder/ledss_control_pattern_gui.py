@@ -50,6 +50,7 @@ class LEDSSControlPatternGUI:
 
         # Facade orientation (compass degrees, 180 = due south)
         self.facade_azimuth = tk.DoubleVar(value=180.0)
+        self.azimuth_limit = tk.DoubleVar(value=78.0)  # LEDSS travel limit, deg
         self.using_dummy_calibration = False
         
         # Data storage
@@ -224,6 +225,8 @@ class LEDSSControlPatternGUI:
 
         ttk.Label(options_frame, text="Facade azimuth (°, 180 = S):").grid(row=1, column=0, sticky=tk.W, pady=(5, 0))
         ttk.Entry(options_frame, textvariable=self.facade_azimuth, width=8).grid(row=1, column=1, sticky=tk.W, padx=(10, 0), pady=(5, 0))
+        ttk.Label(options_frame, text="Azimuth limit (±°, drop beyond):").grid(row=2, column=0, sticky=tk.W, pady=(5, 0))
+        ttk.Entry(options_frame, textvariable=self.azimuth_limit, width=8).grid(row=2, column=1, sticky=tk.W, padx=(10, 0), pady=(5, 0))
         
         # Control buttons
         button_frame = ttk.Frame(main_frame)
@@ -1005,8 +1008,9 @@ Output Directory: {output_dir}
             # Sun in front of the facade: |sun azimuth - facade azimuth| <= 90
             facade_az = float(self.facade_azimuth.get())
             rel_az = (pos_df['azimuth'] - facade_az + 180) % 360 - 180
+            # ... and within the LEDSS travel limit (minutes beyond it are dropped)
             pos_sunup = pos_df[(pos_df['elevation'] >= 0) & 
-                              (rel_az.abs() <= 90)].copy()
+                              (rel_az.abs() <= float(self.azimuth_limit.get()))].copy()
             
             # Convert to LEDSS azimuth coordinates (east positive, relative to facade normal)
             pos_sunup['ledss_azimuth'] = rel_az[pos_sunup.index] * -1
@@ -1062,7 +1066,7 @@ Time Points: {len(control_pattern)}
 GHI Range: {control_pattern['ghi'].min():.1f} - {control_pattern['ghi'].max():.1f} W/m²
 Azimuth Range: {control_pattern['ledss_azimuth'].min():.1f} - {control_pattern['ledss_azimuth'].max():.1f}°
 Elevation Range: {control_pattern['elevation'].min():.1f} - {control_pattern['elevation'].max():.1f}°
-Facade azimuth: {facade_az:.1f}°
+Facade azimuth: {facade_az:.1f}°, azimuth limit ±{float(self.azimuth_limit.get()):.0f}°
 Calibration: {'DUMMY (no physical basis)' if self.using_dummy_calibration else 'loaded'}
 
 Files Generated:

@@ -90,6 +90,15 @@ def test_ledss_format_layout(tmp_path):
     assert ";" in f.read_text().splitlines()[0] and not f.read_text().startswith("minute")
 
 
+def test_validate_flags_azimuth_beyond_limit(tmp_path):
+    p = _toy_pattern()
+    p.loc[p.index[0], "ledss_azimuth"] = 85.0
+    f = tmp_path / "az.csv"
+    core.to_ledss_format(p).to_csv(f, sep=";", index=False, header=False)
+    assert any("x_position" in s for s in core.validate_ledss_file(f))
+    assert core.validate_ledss_file(f, azimuth_limit=90) == []
+
+
 def test_validate_flags_floor_violation(tmp_path):
     p = _toy_pattern()
     p.loc[p.index[2], "IR"] = 5
@@ -113,15 +122,17 @@ REF = os.environ.get("LEDSS_TEST_REFERENCE")
 def test_facade_180_matches_original_convention():
     data, meta = core.load_epw(EPW)
     path = core.sunpath_for_day(data, meta, 9, 9, facade_azimuth=180)
-    assert path["ledss_azimuth"].abs().max() <= 90
+    assert path["ledss_azimuth"].abs().max() <= 78
     assert (path["ledss_azimuth"] == -(path["azimuth"] - 180)).all()
+    full = core.sunpath_for_day(data, meta, 9, 9, facade_azimuth=180, azimuth_limit=None)
+    assert full["ledss_azimuth"].abs().max() > 78 and len(full) > len(path)
 
 
 @pytest.mark.skipif(not EPW, reason="set LEDSS_TEST_EPW")
 def test_facade_185_shifts_window():
     data, meta = core.load_epw(EPW)
-    p180 = core.sunpath_for_day(data, meta, 9, 9, facade_azimuth=180)
-    p185 = core.sunpath_for_day(data, meta, 9, 9, facade_azimuth=185)
+    p180 = core.sunpath_for_day(data, meta, 9, 9, facade_azimuth=180, azimuth_limit=None)
+    p185 = core.sunpath_for_day(data, meta, 9, 9, facade_azimuth=185, azimuth_limit=None)
     assert p185.index[0] > p180.index[0]
 
 
@@ -129,7 +140,8 @@ def test_facade_185_shifts_window():
 def test_reproduces_gui_sunpath():
     data, meta = core.load_epw(EPW)
     ref = pd.read_csv(REF, index_col=0, parse_dates=True)
-    path = core.sunpath_for_day(data, meta, ref.index[0].month, ref.index[0].day, facade_azimuth=180)
+    path = core.sunpath_for_day(data, meta, ref.index[0].month, ref.index[0].day, facade_azimuth=180,
+                                azimuth_limit=None)   # the GUI kept +/-90
     assert len(path) == len(ref)
     assert np.allclose(path["ledss_azimuth"].to_numpy(), ref["ledss_azimuth"].to_numpy(), atol=0.01)
     assert np.allclose(path["elevation"].to_numpy(), ref["elevation"].to_numpy(), atol=0.01)

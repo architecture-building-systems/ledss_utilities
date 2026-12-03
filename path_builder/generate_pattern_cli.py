@@ -34,8 +34,12 @@ def main(argv=None):
     p.add_argument("--month", type=int)
     p.add_argument("--day", type=int)
     p.add_argument("--facade-azimuth", type=float, default=180.0, help="compass deg, 180 = due south")
+    p.add_argument("--azimuth-limit", type=float, default=78.0,
+                   help="drop minutes with |LEDSS azimuth| above this (default 78 = LEDSS travel); "
+                        "use --no-azimuth-limit to keep +/-90 as the original GUI")
+    p.add_argument("--no-azimuth-limit", action="store_true")
     p.add_argument("--clip-azimuth", type=float, default=None,
-                   help="clip LEDSS azimuth to +/- this value (default: no clip, as the GUI)")
+                   help="with --no-azimuth-limit: clip LEDSS azimuth to +/- this value")
     p.add_argument("--start", help="window start HH:MM (EPW local standard time)")
     p.add_argument("--end", help="window end HH:MM")
     cal = p.add_mutually_exclusive_group()
@@ -51,7 +55,8 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     if a.validate:
-        problems = core.validate_ledss_file(a.validate, floor=a.floor)
+        problems = core.validate_ledss_file(a.validate, floor=a.floor,
+                                            azimuth_limit=90.0 if a.no_azimuth_limit else a.azimuth_limit)
         print("OK" if not problems else "\n".join(problems))
         return 0 if not problems else 1
 
@@ -83,6 +88,7 @@ def main(argv=None):
 
     data, meta = core.load_epw(a.epw)
     path = core.sunpath_for_day(data, meta, a.month, a.day, facade_azimuth=a.facade_azimuth,
+                                azimuth_limit=None if a.no_azimuth_limit else a.azimuth_limit,
                                 clip_azimuth=a.clip_azimuth, start=a.start, end=a.end)
     pattern = core.apply_channels(path, c)
     tag = a.tag or f"{a.month:02d}-{a.day:02d}"
@@ -90,7 +96,8 @@ def main(argv=None):
     print(core.summarize(pattern, c))
     for k, f in files.items():
         print(f"{k}: {f}")
-    problems = core.validate_ledss_file(files["ledss"], floor=c.floor)
+    problems = core.validate_ledss_file(files["ledss"], floor=c.floor,
+                                        azimuth_limit=90.0 if a.no_azimuth_limit else a.azimuth_limit)
     print("validation: " + ("OK" if not problems else "; ".join(problems)))
     return 0 if not problems else 1
 
